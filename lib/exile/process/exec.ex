@@ -114,12 +114,15 @@ defmodule Exile.Process.Exec do
   end
 
   @socket_timeout 2000
+  # The helper may take long to start on a loaded machine. Its exit ends the wait
+  # at once, so this only bounds a helper that is alive and never connects.
+  @connect_timeout 30_000
 
   @spec receive_fds(:socket.socket(), port(), State.stderr_mode(), String.t()) ::
           {Pipe.fd(), Pipe.fd(), Pipe.fd() | nil}
   defp receive_fds(listener, port, stderr_mode, spawner) do
     socket =
-      :socket.accept(listener, @socket_timeout)
+      accept(listener, port, System.monotonic_time(:millisecond) + @connect_timeout)
       |> startup_result!(:accept, spawner, port)
 
     try do
@@ -130,6 +133,64 @@ defmodule Exile.Process.Exec do
       adopt_fds(msg, stderr_mode, spawner)
     after
       :socket.close(socket)
+    end
+  end
+
+  # `:socket.accept(listener, timeout)` fails with `{:invalid, :select_sent}` when
+  # the listener is signalled readable but no connection is queued, a ghost wakeup
+  # from poll: OTP's NIF tries to cancel its select, finds it already fired, and
+  # returns `select_sent` without selecting again, leaving this process registered
+  # as the acceptor with nothing armed. Accept with our own handle instead, so a
+  # ghost wakeup can cancel that registration and wait again within the deadline.
+  # The helper has not connected at that point, so it has not exec'd the command.
+  defp accept(listener, port, deadline) do
+    case :socket.accept(listener, :nowait) do
+      {:select, {:select_info, _, handle} = info} ->
+        await_accept(listener, port, info, handle, deadline)
+
+      result ->
+        result
+    end
+  end
+
+  defp await_accept(listener, port, info, handle, deadline) do
+    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {:"$socket", ^listener, :select, ^handle} ->
+        case :socket.accept(listener, handle) do
+          {:error, {:invalid, :select_sent}} ->
+            _ = :socket.cancel(listener, info)
+            accept(listener, port, deadline)
+
+          result ->
+            result
+        end
+
+      {:"$socket", ^listener, :abort, {^handle, reason}} ->
+        {:error, reason}
+
+      {^port, {:exit_status, _}} = exit ->
+        # A fast command can exit before its connection's wakeup is handled, so
+        # look once more. Keep the exit for the caller either way: the GenServer
+        # handles it after a good start, startup_error! names it after a bad one.
+        send(self(), exit)
+        last_accept(listener, info, :spawner_exit)
+    after
+      timeout -> last_accept(listener, info, :timeout)
+    end
+  end
+
+  defp last_accept(listener, info, reason) do
+    _ = :socket.cancel(listener, info)
+
+    case :socket.accept(listener, :nowait) do
+      {:select, info} ->
+        _ = :socket.cancel(listener, info)
+        {:error, reason}
+
+      result ->
+        result
     end
   end
 
