@@ -119,7 +119,7 @@ defmodule Exile.Process.Exec do
           {Pipe.fd(), Pipe.fd(), Pipe.fd() | nil}
   defp receive_fds(listener, port, stderr_mode, spawner) do
     socket =
-      :socket.accept(listener, @socket_timeout)
+      accept(listener, System.monotonic_time(:millisecond) + @socket_timeout)
       |> startup_result!(:accept, spawner, port)
 
     try do
@@ -130,6 +130,46 @@ defmodule Exile.Process.Exec do
       adopt_fds(msg, stderr_mode, spawner)
     after
       :socket.close(socket)
+    end
+  end
+
+  # `:socket.accept(listener, timeout)` fails with `{:invalid, :select_sent}` when
+  # the listener is signalled readable but no connection is queued, a ghost wakeup
+  # from poll: OTP's NIF tries to cancel its select, finds it already fired, and
+  # returns `select_sent` without selecting again, leaving this process registered
+  # as the acceptor with nothing armed. Accept with our own handle instead, so a
+  # ghost wakeup can cancel that registration and wait again within the deadline.
+  # The helper has not connected at that point, so it has not exec'd the command.
+  defp accept(listener, deadline) do
+    case :socket.accept(listener, :nowait) do
+      {:select, {:select_info, _, handle} = info} ->
+        await_accept(listener, info, handle, deadline)
+
+      result ->
+        result
+    end
+  end
+
+  defp await_accept(listener, info, handle, deadline) do
+    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {:"$socket", ^listener, :select, ^handle} ->
+        case :socket.accept(listener, handle) do
+          {:error, {:invalid, :select_sent}} ->
+            _ = :socket.cancel(listener, info)
+            accept(listener, deadline)
+
+          result ->
+            result
+        end
+
+      {:"$socket", ^listener, :abort, {^handle, reason}} ->
+        {:error, reason}
+    after
+      timeout ->
+        _ = :socket.cancel(listener, info)
+        {:error, :timeout}
     end
   end
 
