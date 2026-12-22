@@ -3,19 +3,27 @@ calling_from_make:
 
 UNAME := $(shell uname)
 
-CFLAGS ?= -Wall -Werror -Wextra -Wno-unused-parameter -pedantic -O2 -fPIC
+# CFLAGS and LDFLAGS only add to the flags below, so they are safe to override.
+CFLAGS ?= -O2
+
+BASE_CFLAGS = -std=c99 -Wall -Wextra -Wno-unused-parameter -pedantic -fstack-protector-strong
 
 ifeq ($(UNAME), Darwin)
-	TARGET_CFLAGS ?= -undefined dynamic_lookup -dynamiclib -Wextra
-else ifeq (${UNAME}, Linux)
-	# -D_POSIX_C_SOURCE=200809L needed on musl
-	CFLAGS += -D_POSIX_C_SOURCE=200809L
-	TARGET_CFLAGS ?= -shared
+	NIF_LDFLAGS = -undefined dynamic_lookup -dynamiclib
 else
-	# c_src/spawner.c fails to compile on FreeBSD, NetBSD, and Darwin with -D_POSIX_C_SOURCE=200809L
-	# Should be fixed once NetBSD 10 get released:
-	# http://gnats.netbsd.org/cgi-bin/query-pr-single.pl?number=57871
-	TARGET_CFLAGS ?= -shared
+	NIF_LDFLAGS = -shared
+endif
+
+ifeq ($(UNAME), Linux)
+	# -D_POSIX_C_SOURCE=200809L is needed on musl. It breaks c_src/spawner.c on
+	# FreeBSD, NetBSD and Darwin.
+	BASE_CFLAGS += -D_POSIX_C_SOURCE=200809L
+	ifeq ($(findstring _FORTIFY_SOURCE,$(CFLAGS)),)
+		BASE_CFLAGS += -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2
+	endif
+	BASE_LDFLAGS = -Wl,-z,relro,-z,now
+	SPAWNER_CFLAGS = -fPIE
+	SPAWNER_LDFLAGS = -pie
 endif
 
 # Source timestamps cannot detect a host/container ABI change.
@@ -26,11 +34,11 @@ all: priv/exile.so priv/spawner
 
 priv/exile.so: c_src/exile.c
 	mkdir -p priv
-	$(CC) -std=c99 -I$(ERL_INTERFACE_INCLUDE_DIR) $(TARGET_CFLAGS) $(CFLAGS) c_src/exile.c -o priv/exile.so
+	$(CC) $(BASE_CFLAGS) -fPIC $(CFLAGS) -I$(ERL_INTERFACE_INCLUDE_DIR) c_src/exile.c -o priv/exile.so $(NIF_LDFLAGS) $(BASE_LDFLAGS) $(LDFLAGS)
 
 priv/spawner: c_src/spawner.c
 	mkdir -p priv
-	$(CC) -std=c99 $(CFLAGS) c_src/spawner.c -o priv/spawner
+	$(CC) $(BASE_CFLAGS) $(SPAWNER_CFLAGS) $(CFLAGS) c_src/spawner.c -o priv/spawner $(SPAWNER_LDFLAGS) $(BASE_LDFLAGS) $(LDFLAGS)
 
 clean:
 	@rm -rf priv/exile.so priv/spawner
