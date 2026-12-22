@@ -91,16 +91,16 @@ static int send_io_fds(int socket, int stdin_fd, int stdout_fd, int stderr_fd) {
 
 static void close_pipes(int pipes[3][2]) {
   for (int i = 0; i < 3; i++) {
-    if (pipes[i][PIPE_READ] > 0)
+    if (pipes[i][PIPE_READ] >= 0)
       close(pipes[i][PIPE_READ]);
-    if (pipes[i][PIPE_WRITE] > 0)
+    if (pipes[i][PIPE_WRITE] >= 0)
       close(pipes[i][PIPE_WRITE]);
   }
 }
 
 static int exec_process(char const *bin, char *const *args, int socket,
                         char const *stderr_str) {
-  int pipes[3][2] = {{0, 0}, {0, 0}, {0, 0}};
+  int pipes[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
   int r_cmdin, w_cmdin, r_cmdout, w_cmdout, r_cmderr, w_cmderr;
 
   if (pipe(pipes[STDIN_FILENO]) == -1 || pipe(pipes[STDOUT_FILENO]) == -1 ||
@@ -156,14 +156,12 @@ static int exec_process(char const *bin, char *const *args, int socket,
     return 1;
   }
 
-  close(STDIN_FILENO);
   close(w_cmdin);
   if (dup2(r_cmdin, STDIN_FILENO) < 0) {
     perror("[spawner] failed to dup to stdin");
     _exit(FORK_EXEC_FAILURE);
   }
 
-  close(STDOUT_FILENO);
   close(r_cmdout);
   if (dup2(w_cmdout, STDOUT_FILENO) < 0) {
     perror("[spawner] failed to dup to stdout");
@@ -171,7 +169,6 @@ static int exec_process(char const *bin, char *const *args, int socket,
   }
 
   if (strcmp(stderr_str, "redirect_to_stdout") == 0) {
-    close(STDERR_FILENO);
     close(r_cmderr);
     close(w_cmderr);
 
@@ -180,7 +177,6 @@ static int exec_process(char const *bin, char *const *args, int socket,
       _exit(FORK_EXEC_FAILURE);
     }
   } else if (strcmp(stderr_str, "consume") == 0) {
-    close(STDERR_FILENO);
     close(r_cmderr);
 
     if (dup2(w_cmderr, STDERR_FILENO) < 0) {
@@ -188,7 +184,6 @@ static int exec_process(char const *bin, char *const *args, int socket,
       _exit(FORK_EXEC_FAILURE);
     }
   } else if (strcmp(stderr_str, "disable") == 0) {
-    close(STDERR_FILENO);
     close(r_cmderr);
     close(w_cmderr);
 
@@ -258,22 +253,15 @@ static int spawn(const char *socket_path, const char *stderr_str,
 }
 
 int main(int argc, const char *argv[]) {
-  int status, i;
-  const char **exec_argv;
+  int status;
 
   if (argc < 4) {
     debug("expected at least 3 arguments, passed %d", argc);
     status = EXIT_FAILURE;
   } else {
-    exec_argv = malloc((argc - 3 + 1) * sizeof(char *));
-
-    for (i = 3; i < argc; i++)
-      exec_argv[i - 3] = argv[i];
-
-    exec_argv[i - 3] = NULL;
-
     debug("socket path: %s stderr: %s bin: %s", argv[1], argv[2], argv[3]);
-    status = spawn(argv[1], argv[2], argv[3], (char *const *)exec_argv);
+    // argv is NULL terminated, so argv + 3 is the command with its arguments
+    status = spawn(argv[1], argv[2], argv[3], (char *const *)(argv + 3));
   }
 
   exit(status);
