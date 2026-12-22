@@ -53,6 +53,10 @@ jobs:
     name: Lint & Type Check
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      CC: gcc
+      # The spawner keeps descriptors open across exec on purpose.
+      CFLAGS: -O2 -Werror -fanalyzer -Wno-analyzer-fd-leak -Wformat=2 -Wformat-security
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,5 +76,15 @@ jobs:
       - run: mix deps.unlock --check-unused
       - run: mix format --check-formatted
       - run: mix compile --warnings-as-errors
+      - name: Check that the native binaries are hardened
+        run: |
+          set -x
+          for binary in priv/exile.so priv/spawner; do
+            readelf -lW "$binary" | grep GNU_RELRO
+            readelf -d "$binary" | grep BIND_NOW
+          done
+          readelf -h priv/spawner | grep 'Type:.*DYN'
+          nm -D priv/exile.so | grep __stack_chk_fail
+          test "$(nm -D --defined-only --format=just-symbols priv/exile.so)" = nif_init
       - run: mix credo --strict
       - run: mix dialyzer --format github
