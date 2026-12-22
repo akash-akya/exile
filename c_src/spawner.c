@@ -36,6 +36,9 @@ static const int PIPE_WRITE = 1;
  * https://www.tldp.org/LDP/abs/html/exitcodes.html. */
 static const int FORK_EXEC_FAILURE = 125;
 
+/* Must match @ready in Exile.Process.Exec. */
+static const char READY = 'R';
+
 static int set_flag(int fd, int flags) {
   return fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | flags);
 }
@@ -145,6 +148,13 @@ static int exec_process(char const *bin, char *const *args, int socket,
   }
 
   debug("sent fds over UDS");
+
+  // stdout is the port until it is replaced below
+  if (write(STDOUT_FILENO, &READY, 1) != 1) {
+    perror("[spawner] failed to signal readiness");
+    close_pipes(pipes);
+    return 1;
+  }
 
   close(STDIN_FILENO);
   close(w_cmdin);
