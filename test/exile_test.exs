@@ -15,6 +15,11 @@ defmodule ExileTest do
     assert IO.iodata_length(stdout) == 1000
   end
 
+  test "empty chunks in the stream input are skipped" do
+    assert ["ab"] == Exile.stream!(~w(cat), input: ["a", "", "b"]) |> Enum.to_list()
+    assert [] == Exile.stream!(~w(cat), input: [""]) |> Enum.to_list()
+  end
+
   test "stream with collectable" do
     proc_stream =
       Exile.stream!(["cat"], input: fn sink -> Enum.into(1..1000, sink, fn _ -> "a" end) end)

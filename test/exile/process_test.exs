@@ -43,6 +43,17 @@ defmodule Exile.ProcessTest do
       refute Elixir.Process.alive?(s.pid)
     end
 
+    test "writing an empty binary is a no-op" do
+      {:ok, s} = Process.start_link(~w(cat))
+
+      assert :ok == Process.write(s, "")
+      assert :ok == Process.write(s, "hi")
+      assert {:ok, "hi"} == Process.read(s, 2)
+
+      :ok = Process.close_stdin(s)
+      assert {:error, :pipe_closed_or_invalid_caller} == Process.write(s, "")
+    end
+
     test "when stdin is closed" do
       logger = start_events_collector()
 
