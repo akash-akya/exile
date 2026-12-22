@@ -217,12 +217,13 @@ static ERL_NIF_TERM nif_write(ErlNifEnv *env, int argc,
   if (enif_inspect_binary(env, argv[1], &bin) != true)
     return enif_make_badarg(env);
 
-  if (bin.size == 0)
-    return enif_make_badarg(env);
-
   fd = snapshot_fd(io);
   if (fd == FD_CLOSED)
     return make_error(env, ATOM_INVALID_FD);
+
+  /* POSIX leaves a zero-length write to a pipe unspecified. */
+  if (bin.size == 0)
+    return make_ok(env, enif_make_long(env, 0));
 
   size = write(fd, bin.data, bin.size);
   write_errno = errno;
