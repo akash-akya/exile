@@ -350,8 +350,8 @@ defmodule Exile.Process do
   Starts a linked server to run `cmd_with_args`, e.g. `["cat", "file.txt"]`.
 
   Startup is asynchronous. If it fails, the server exits with `Exile.Process.Error`.
-  Connecting to the helper and receiving its pipes each have a two-second timeout.
-  These timeouts do not limit the command's runtime.
+  A helper that dies is reported right away, and one that is stuck after ten seconds.
+  This timeout does not limit the command's runtime.
 
   ### Options
 

@@ -230,14 +230,14 @@ static ERL_NIF_TERM nif_write(ErlNifEnv *env, int argc,
   notify_consumed_timeslice(env, start, enif_monotonic_time(ERL_NIF_USEC));
 
   if (size >= (ssize_t)bin.size) { // request completely satisfied
-    return make_ok(env, enif_make_int(env, size));
+    return make_ok(env, enif_make_long(env, size));
   } else if (size >= 0) { // request partially satisfied
     int retval = select_write(env, io, fd);
     if (is_select_invalid_event(retval))
       return make_error(env, ATOM_INVALID_FD);
     if (retval != 0)
       return make_error(env, enif_make_int(env, retval));
-    return make_ok(env, enif_make_int(env, size));
+    return make_ok(env, enif_make_long(env, size));
   } else if (write_errno == EAGAIN || write_errno == EWOULDBLOCK) { // busy
     int retval = select_write(env, io, fd);
     if (is_select_invalid_event(retval))
