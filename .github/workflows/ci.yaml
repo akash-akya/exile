@@ -1,96 +1,72 @@
-name: Elixir CI
-
+name: CI
 on:
-  - push
-  - pull_request
+  push:
+    branches: [master, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
-    name: Test - Elixir ${{matrix.elixir}} / OTP ${{matrix.otp}}
-
+    name: ${{ matrix.os }} / Elixir ${{ matrix.elixir }} / OTP ${{ matrix.otp }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - elixir: 1.18.x
+          - os: ubuntu-24.04
+            elixir: 1.18.x
             otp: 27.x
-          - elixir: 1.19.x
-            otp: 28.x
-          - elixir: 1.20.x
+          - os: ubuntu-24.04
+            elixir: 1.20.x
+            otp: 29.x
+          - os: macos-15
+            elixir: 1.20.x
             otp: 29.x
     steps:
-      - uses: erlef/setup-beam@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          otp-version: ${{matrix.otp}}
-          elixir-version: ${{matrix.elixir}}
-
-      - uses: actions/checkout@v3
-
-      - name: Cache Dependencies
-        id: mix-cache
-        uses: actions/cache@v3
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          path: |
-            deps
-            _build
-          key: ${{ runner.os }}-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
-
-      - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
-        run: |
-          mix deps.get
-          mix deps.compile
-
-      - run: gcc --version
-      - run: mix compile --warnings-as-errors
-      - run: mix test --exclude skip:true --trace
-
-  macos:
-    runs-on: macos-26
-    name: Test - Elixir (MacOS)
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@main
-      - uses: DeterminateSystems/flake-checker-action@main
-      - run: nix develop --command mix deps.get
-      - run: nix develop --command mix test --trace
+          otp-version: ${{ matrix.otp }}
+          elixir-version: ${{ matrix.elixir }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps
+          key: ${{ matrix.os }}-deps-${{ hashFiles('mix.lock') }}
+      - run: mix deps.get --check-locked
+      - run: mix test
 
   lint:
+    name: Lint & Type Check
     runs-on: ubuntu-24.04
-    name: Lint
-    strategy:
-      matrix:
-        include:
-          - elixir: 1.20.x
-            otp: 29.x
+    timeout-minutes: 20
     steps:
-      - uses: erlef/setup-beam@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          otp-version: ${{matrix.otp}}
-          elixir-version: ${{matrix.elixir}}
-
-      - uses: actions/checkout@v3
-
-      - name: Cache Dependencies
-        id: mix-cache
-        uses: actions/cache@v3
+          persist-credentials: false
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        id: beam
+        with:
+          otp-version: 29.x
+          elixir-version: 1.20.x
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             deps
-            _build
-          key: ${{ runner.os }}-${{ matrix.otp }}-${{ matrix.elixir }}-${{ hashFiles('mix.lock') }}
-
-      - name: Install Dependencies
-        if: steps.mix-cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p priv/plts
-          mix deps.get
-          mix deps.compile
-          mix dialyzer --plt
-
-      - run: mix deps.get
+            _build/plts
+          key: lint-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('mix.lock', 'mix.exs') }}
+      - run: mix deps.get --check-locked
       - run: mix deps.unlock --check-unused
       - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
       - run: mix credo --strict
-      - run: mix dialyzer --plt
+      - run: mix dialyzer --format github

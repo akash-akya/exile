@@ -15,6 +15,7 @@ defmodule Exile.MixProject do
       make_clean: ["clean"],
       deps: deps(),
       aliases: aliases(),
+      dialyzer: [plt_local_path: "_build/plts", plt_core_path: "_build/plts"],
 
       # Package
       package: package(),
